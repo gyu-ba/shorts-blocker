@@ -5,6 +5,8 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -15,8 +17,12 @@ class BlockerService : AccessibilityService() {
     private val recheck = Runnable { check() }
     private var pending = false
     private var lastCheckAt = 0L
+    private var lastTargetAt = -AWAY_WATCH_MS
+    private var lastTab: Rect? = null
+    private lateinit var cover: TabCover
 
     override fun onServiceConnected() {
+        cover = TabCover(this)
         settings = Settings(this)
     }
 
@@ -47,22 +53,79 @@ class BlockerService : AccessibilityService() {
         pending = false
         val now = SystemClock.uptimeMillis()
         lastCheckAt = now
-        val root = rootInActiveWindow ?: return
-        val pkg = root.packageName?.toString() ?: return
-        if (pkg !in ScreenIds.shortForm) return
+        val root = rootInActiveWindow
+        val pkg = root?.packageName?.toString()
+        if (root == null || pkg == null || pkg !in ScreenIds.shortForm) {
+            // 다른 앱의 이벤트는 받지 않으므로, 알림창을 닫고 돌아오는 경우를 위해 잠시 더 확인한다.
+            cover.hide()
+            if (now - lastTargetAt < AWAY_WATCH_MS) schedule(AWAY_INTERVAL_MS)
+            return
+        }
+        lastTargetAt = now
 
+        updateCover(root, pkg)
+        val blocked = blockIfNeeded(root, pkg, now)
+        // 앱을 나가면 이벤트가 오지 않으므로, 가림막이 떠 있는 동안에는 직접 확인해서 치운다.
+        if (cover.isShown) schedule(COVER_INTERVAL_MS)
+        else if (blocked) schedule(BlockPolicy.THROTTLE_MS + 50)
+        else schedule(AWAY_INTERVAL_MS)
+    }
+
+    private fun blockIfNeeded(root: AccessibilityNodeInfo, pkg: String, now: Long): Boolean {
         val screen = classify(root, pkg)
         if (settings.debug) DebugLog.screen(pkg, screen, collectIds(root))
-        if (!settings.enabled(pkg)) return
+        if (!settings.enabled(pkg)) return false
 
         val action = policyFor(pkg).onScreen(screen, settings.dmMode, now)
         when (action) {
-            Action.NONE -> return
+            Action.NONE -> return false
             Action.BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
             Action.HOME -> performGlobalAction(GLOBAL_ACTION_HOME)
         }
         if (settings.debug) DebugLog.add("차단: $action")
-        schedule(BlockPolicy.THROTTLE_MS + 50)
+        return true
+    }
+
+    private fun updateCover(root: AccessibilityNodeInfo, pkg: String) {
+        val bounds = if (settings.hidesTab(pkg)) findTab(root, pkg) else null
+        if (bounds == null) cover.hide()
+        else cover.show(bounds, cover.colorFor(pkg, settings.coverColor))
+        if (settings.debug && bounds != lastTab) DebugLog.add("탭 위치: ${bounds ?: "못 찾음"}")
+        lastTab = bounds
+    }
+
+    private fun findTab(root: AccessibilityNodeInfo, pkg: String): Rect? {
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(metrics)
+
+        fun tabBounds(node: AccessibilityNodeInfo): Rect? {
+            if (!node.isVisibleToUser) return null
+            val r = Rect().also(node::getBoundsInScreen)
+            return r.takeIf {
+                TabRules.isTabArea(it.top, it.width(), it.height(), metrics.widthPixels, metrics.heightPixels)
+            }
+        }
+
+        ScreenIds.tab[pkg].orEmpty().forEach { id ->
+            root.findAccessibilityNodeInfosByViewId("$pkg:id/$id")
+                .firstNotNullOfOrNull(::tabBounds)?.let { return it }
+        }
+        ScreenIds.tabNames[pkg].orEmpty().forEach { name ->
+            root.findAccessibilityNodeInfosByText(name)
+                .filter { TabRules.isLabel(it.text) || TabRules.isLabel(it.contentDescription) }
+                .forEach { node ->
+                    // 글자만이 아니라 아이콘까지 덮도록 탭 크기인 가장 바깥 요소를 고른다.
+                    var best = tabBounds(node) ?: return@forEach
+                    var parent = node.parent
+                    while (parent != null) {
+                        best = tabBounds(parent) ?: break
+                        parent = parent.parent
+                    }
+                    return best
+                }
+        }
+        return null
     }
 
     private fun schedule(delay: Long) {
@@ -114,11 +177,15 @@ class BlockerService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        if (::cover.isInitialized) cover.hide()
         super.onDestroy()
     }
 
     private companion object {
         const val CHECK_INTERVAL_MS = 200L
+        const val COVER_INTERVAL_MS = 250L
+        const val AWAY_INTERVAL_MS = 500L
+        const val AWAY_WATCH_MS = 30_000L
         const val MAX_DEBUG_NODES = 600
     }
 }

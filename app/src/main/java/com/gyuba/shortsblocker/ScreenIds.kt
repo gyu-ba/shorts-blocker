@@ -12,6 +12,13 @@ object ScreenIds {
     val dmThread = mapOf(
         INSTAGRAM to listOf("row_thread_composer_edittext", "direct_thread_header", "thread_title"),
     )
+    /** 가릴 하단 탭. ID 로 못 찾으면 이름으로 찾는다. */
+    val tab = mapOf(INSTAGRAM to listOf("clips_tab"))
+    val tabNames = mapOf(
+        INSTAGRAM to listOf("Reels", "릴스"),
+        YOUTUBE to listOf("Shorts", "쇼츠"),
+    )
+
     /** 하단 탭이 보이면 피드, 탐색, 프로필 같은 일반 화면이다. */
     val other = mapOf(
         INSTAGRAM to listOf("tab_bar"),

@@ -39,8 +39,21 @@ class MainActivity : Activity() {
         content.addView(switch("인스타그램 릴스", settings.instagram) { settings.instagram = it })
         content.addView(switch("유튜브 쇼츠", settings.youtube) { settings.youtube = it })
 
+        content.addView(title("하단 탭 가리기 (터치도 막음)"))
+        content.addView(switch("인스타그램 릴스 탭", settings.hideInstagramTab) { settings.hideInstagramTab = it })
+        content.addView(switch("유튜브 Shorts 탭", settings.hideYoutubeTab) { settings.hideYoutubeTab = it })
+
+        content.addView(title("가림막 색"))
+        content.addView(choices(
+            listOf("자동 (폰 설정 따라감)", "밝게", "어둡게"),
+            settings.coverColor.ordinal,
+        ) { settings.coverColor = CoverColor.entries[it] })
+
         content.addView(title("DM으로 받은 릴스"))
-        content.addView(dmModes())
+        content.addView(choices(
+            listOf("모두 막기", "받은 것만 보기 (넘기면 차단)", "제한 없이 보기"),
+            settings.dmMode.ordinal,
+        ) { settings.dmMode = DmMode.entries[it] })
 
         content.addView(title("문제 해결"))
         debugPanel = column()
@@ -72,7 +85,7 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        status.text = if (serviceEnabled()) "차단이 켜져 있어요" else "차단이 꺼져 있어요. 접근성 설정에서 '쇼츠 차단'을 켜 주세요."
+        status.text = if (serviceEnabled()) "차단이 켜져 있어요" else "차단이 꺼져 있어요. 접근성 설정에서 '${getString(R.string.app_name)}'를 켜 주세요."
         debugPanel.visibility = if (settings.debug) View.VISIBLE else View.GONE
         log.text = DebugLog.dump().ifEmpty { "아직 기록이 없어요" }
     }
@@ -86,21 +99,16 @@ class MainActivity : Activity() {
             .any { ComponentName.unflattenFromString(it) == me }
     }
 
-    private fun dmModes() = RadioGroup(this).apply {
-        val labels = mapOf(
-            DmMode.BLOCK_ALL to "모두 막기",
-            DmMode.ONLY_RECEIVED to "받은 것만 보기 (넘기면 차단)",
-            DmMode.ALLOW_ALL to "제한 없이 보기",
-        )
-        labels.forEach { (mode, label) ->
+    private fun choices(labels: List<String>, selected: Int, onChange: (Int) -> Unit) = RadioGroup(this).apply {
+        labels.forEachIndexed { index, label ->
             addView(RadioButton(context).apply {
-                id = mode.ordinal + 1
+                id = index + 1
                 text = label
                 minHeight = dp(48)
             })
         }
-        check(settings.dmMode.ordinal + 1)
-        setOnCheckedChangeListener { _, id -> settings.dmMode = DmMode.entries[id - 1] }
+        check(selected + 1)
+        setOnCheckedChangeListener { _, id -> onChange(id - 1) }
     }
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
